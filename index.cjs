@@ -131,17 +131,31 @@ async function runOnConn(config, label) {
     try {
       pool = new Pool({ ...config, connectionTimeoutMillis: 15000 });
       await pool.query('SELECT 1');
-      const id = await pool.query('SELECT current_database() AS db, inet_server_addr() AS addr');
-      console.log(`[${label}] connected db=${id.rows[0].db} addr=${id.rows[0].addr}`);
+      const id = await pool.query(
+        "SELECT current_user AS usr, current_database() AS db, inet_server_addr() AS addr, (SELECT setting FROM pg_settings WHERE name='search_path') AS sp"
+      );
+      console.log(
+        `[${label}] connected user=${id.rows[0].usr} db=${id.rows[0].db} addr=${id.rows[0].addr} search_path=${id.rows[0].sp}`
+      );
       await applySchema(pool, label);
-      const cols = await pool.query(
-        "SELECT column_name FROM information_schema.columns WHERE table_name='wl_comment' ORDER BY ordinal_position"
+      // DIAGNOSTIC: list EVERY schema containing wl_comment/wl_users and each one's columns,
+      // to reveal duplicate tables across schemas (the prime suspect for
+      // "column exists per information_schema, yet Waline queries miss it").
+      const tables = await pool.query(
+        "SELECT table_schema, table_name FROM information_schema.tables WHERE table_name IN ('wl_comment','wl_users') ORDER BY table_schema, table_name"
       );
-      console.log(`[${label}] wl_comment cols: ${cols.rows.map((r) => r.column_name).join(',')}`);
-      const ucols = await pool.query(
-        "SELECT column_name FROM information_schema.columns WHERE table_name='wl_users' ORDER BY ordinal_position"
+      console.log(
+        `[${label}] found tables: ${tables.rows.map((r) => r.table_schema + '.' + r.table_name).join(' | ') || '(none)'}`
       );
-      console.log(`[${label}] wl_users cols: ${ucols.rows.map((r) => r.column_name).join(',')}`);
+      for (const t of tables.rows) {
+        const c = await pool.query(
+          'SELECT column_name FROM information_schema.columns WHERE table_schema=$1 AND table_name=$2 ORDER BY ordinal_position',
+          [t.table_schema, t.table_name]
+        );
+        console.log(
+          `[${label}] ${t.table_schema}.${t.table_name} cols(${c.rows.length}): ${c.rows.map((r) => r.column_name).join(',')}`
+        );
+      }
       await pool.end();
       return;
     } catch (e) {
