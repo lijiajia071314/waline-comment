@@ -48,19 +48,21 @@ async function ensureAllTables() {
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
-      CREATE TABLE IF NOT EXISTS wl_user (
+      CREATE TABLE IF NOT EXISTS wl_users (
         id SERIAL PRIMARY KEY,
         display_name VARCHAR(100),
-        email VARCHAR(100) UNIQUE,
+        email VARCHAR(100),
+        url VARCHAR(500),
+        avatar VARCHAR(500),
         password VARCHAR(255),
         type VARCHAR(20) DEFAULT 'guest',
-        avatar VARCHAR(500),
         label VARCHAR(100),
-        url VARCHAR(255),
+        github VARCHAR(100),
         token VARCHAR(500),
         token_expired_at TIMESTAMP,
-        "createdAt" TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        "updatedAt" TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        insertedat TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        createdat TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updatedat TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
       CREATE TABLE IF NOT EXISTS wl_meta (
         id SERIAL PRIMARY KEY,
