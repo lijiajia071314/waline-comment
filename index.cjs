@@ -156,6 +156,31 @@ async function runOnConn(config, label) {
           `[${label}] ${t.table_schema}.${t.table_name} cols(${c.rows.length}): ${c.rows.map((r) => r.column_name).join(',')}`
         );
       }
+      // DECISIVE TESTS:
+      // (A) pg_tables = authoritative list of ALL wl_comment/wl_users tables in the
+      //     whole database (every schema, regardless of information_schema visibility).
+      const pgTables = await pool.query(
+        "SELECT schemaname, tablename FROM pg_catalog.pg_tables WHERE tablename IN ('wl_comment','wl_users') ORDER BY schemaname, tablename"
+      );
+      console.log(
+        `[${label}] pg_tables: ${pgTables.rows.map((r) => r.schemaname + '.' + r.tablename).join(' | ') || '(none)'}`
+      );
+      // (B) run Waline's exact failing query style (unqualified table name via search_path)
+      try {
+        const q = await pool.query(
+          "SELECT insertedat, status FROM wl_comment WHERE url = '/' AND status NOT IN ('waiting','spam') LIMIT 1"
+        );
+        console.log(`[${label}] Waline-style SELECT: OK rows=${q.rows.length}`);
+      } catch (e) {
+        console.log(`[${label}] Waline-style SELECT FAILED: ${e.message}`);
+      }
+      // (C) connection identity
+      const ident = await pool.query(
+        'SELECT inet_server_addr() AS addr, inet_server_port() AS port, current_database() AS db, current_user() AS usr'
+      );
+      console.log(
+        `[${label}] identity: ${JSON.stringify(ident.rows[0])}`
+      );
       await pool.end();
       return;
     } catch (e) {
