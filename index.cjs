@@ -13,7 +13,7 @@ const COMMENT_COLUMNS = [
   'user_id int',
   'comment text',
   'anchor text',
-  'insertediat timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP',
+  'insertedat timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP',
   "ip varchar(100) DEFAULT ''",
   'link varchar(255)',
   'mail varchar(255)',
@@ -85,6 +85,8 @@ async function applySchema(pool, label) {
       console.error(`[${label}] col-skip wl_comment.${col}:`, e.message);
     }
   }
+  // Cleanup: an earlier deploy typo'd this column as "insertediat"; drop the stray column.
+  await pool.query(`ALTER TABLE wl_comment DROP COLUMN IF EXISTS insertediat`).catch(() => {});
 
   await pool.query(`CREATE TABLE IF NOT EXISTS wl_users (
     id SERIAL PRIMARY KEY,
