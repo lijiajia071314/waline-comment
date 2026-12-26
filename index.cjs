@@ -1,32 +1,13 @@
 const { Pool } = require('pg');
 const Application = require('@waline/vercel');
 
-// Ensure counter table exists with correct schema
-async function ensureCounterTable() {
-  try {
-    const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS wl_counter (
-        id SERIAL PRIMARY KEY,
-        url VARCHAR(255) NOT NULL UNIQUE,
-        views INTEGER DEFAULT 1,
-        "createdAt" TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        "updatedAt" TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-      );
-    `);
-    await pool.end();
-    console.log('wl_counter table ready');
-  } catch (e) {
-    console.error('Table init error:', e.message);
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Waline tables — aligned with the OFFICIAL schema (walinejs/waline
-// assets/waline.pgsql). Non-destructive: CREATE TABLE IF NOT EXISTS creates
-// missing tables, then ALTER TABLE ADD COLUMN IF NOT EXISTS adds any official
-// column missing from tables created by an older/incorrect schema. Retries to
-// survive intermittent Neon TLS/connection drops.
+// assets/waline.pgsql). Non-destructive: CREATE TABLE IF NOT EXISTS +
+// ALTER TABLE ADD COLUMN IF NOT EXISTS. Applied across EVERY DB connection the
+// environment may expose (DATABASE_URL, POSTGRES_URL, and the discrete
+// POSTGRES_* fields Waline's adapter actually uses), because they can point at
+// different Neon endpoints/databases. Retries survive intermittent Neon drops.
 // ---------------------------------------------------------------------------
 const COMMENT_COLUMNS = [
   'user_id int',
@@ -68,97 +49,103 @@ const USER_COLUMNS = [
   'updatedat timestamp(0) DEFAULT CURRENT_TIMESTAMP',
 ];
 
-async function addColumnsIfMissing(pool, table, columns) {
-  for (const col of columns) {
+async function applySchema(pool, label) {
+  await pool.query(`CREATE TABLE IF NOT EXISTS wl_counter (
+    id SERIAL PRIMARY KEY,
+    url VARCHAR(255) NOT NULL UNIQUE,
+    views INTEGER DEFAULT 1,
+    "createdAt" TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )`);
+
+  await pool.query(`CREATE TABLE IF NOT EXISTS wl_comment (
+    id SERIAL PRIMARY KEY,
+    user_id int,
+    comment text,
+    anchor text,
+    insertedat timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ip varchar(100) DEFAULT '',
+    link varchar(255),
+    mail varchar(255),
+    nick varchar(255),
+    pid int,
+    rid int,
+    sticky numeric,
+    status varchar(50) NOT NULL DEFAULT '',
+    "like" int,
+    ua text,
+    url varchar(255),
+    createdat timestamp(0) DEFAULT CURRENT_TIMESTAMP,
+    updatedat timestamp(0) DEFAULT CURRENT_TIMESTAMP
+  )`);
+  for (const col of COMMENT_COLUMNS) {
     try {
-      await pool.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${col}`);
+      await pool.query(`ALTER TABLE wl_comment ADD COLUMN IF NOT EXISTS ${col}`);
     } catch (e) {
-      console.error(`Column add skipped (${table}.${col}):`, e.message);
+      console.error(`[${label}] col-skip wl_comment.${col}:`, e.message);
     }
   }
+
+  await pool.query(`CREATE TABLE IF NOT EXISTS wl_users (
+    id SERIAL PRIMARY KEY,
+    display_name varchar(255) NOT NULL DEFAULT '',
+    email varchar(255) NOT NULL DEFAULT '',
+    password varchar(255) NOT NULL DEFAULT '',
+    type varchar(50) NOT NULL DEFAULT '',
+    label varchar(255),
+    url varchar(255),
+    avatar text,
+    github varchar(255),
+    twitter varchar(255),
+    facebook varchar(255),
+    google varchar(255),
+    weibo varchar(255),
+    qq varchar(255),
+    oidc varchar(255),
+    huawei varchar(255),
+    "2fa" varchar(32),
+    createdat timestamp(0) DEFAULT CURRENT_TIMESTAMP,
+    updatedat timestamp(0) DEFAULT CURRENT_TIMESTAMP
+  )`);
+  for (const col of USER_COLUMNS) {
+    try {
+      await pool.query(`ALTER TABLE wl_users ADD COLUMN IF NOT EXISTS ${col}`);
+    } catch (e) {
+      console.error(`[${label}] col-skip wl_users.${col}:`, e.message);
+    }
+  }
+
+  await pool.query(`CREATE TABLE IF NOT EXISTS wl_meta (
+    id SERIAL PRIMARY KEY,
+    key VARCHAR(100) UNIQUE,
+    value TEXT,
+    "createdAt" TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )`);
 }
 
-async function ensureAllTables() {
-  const MAX_ATTEMPTS = 4;
+async function runOnConn(config, label) {
+  const MAX_ATTEMPTS = 3;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     let pool;
     try {
-      pool = new Pool({
-        connectionString: process.env.DATABASE_URL,
-        connectionTimeoutMillis: 15000,
-      });
-      await pool.query('SELECT 1'); // fail fast if Neon is unreachable
-
-      // Custom view-counter table (used by /api/total) — keep as-is.
-      await pool.query(`CREATE TABLE IF NOT EXISTS wl_counter (
-        id SERIAL PRIMARY KEY,
-        url VARCHAR(255) NOT NULL UNIQUE,
-        views INTEGER DEFAULT 1,
-        "createdAt" TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        "updatedAt" TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-      )`);
-
-      // wl_comment — official schema
-      await pool.query(`CREATE TABLE IF NOT EXISTS wl_comment (
-        id SERIAL PRIMARY KEY,
-        user_id int,
-        comment text,
-        anchor text,
-        insertedat timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        ip varchar(100) DEFAULT '',
-        link varchar(255),
-        mail varchar(255),
-        nick varchar(255),
-        pid int,
-        rid int,
-        sticky numeric,
-        status varchar(50) NOT NULL DEFAULT '',
-        "like" int,
-        ua text,
-        url varchar(255),
-        createdat timestamp(0) DEFAULT CURRENT_TIMESTAMP,
-        updatedat timestamp(0) DEFAULT CURRENT_TIMESTAMP
-      )`);
-      await addColumnsIfMissing(pool, 'wl_comment', COMMENT_COLUMNS);
-
-      // wl_users — official schema
-      await pool.query(`CREATE TABLE IF NOT EXISTS wl_users (
-        id SERIAL PRIMARY KEY,
-        display_name varchar(255) NOT NULL DEFAULT '',
-        email varchar(255) NOT NULL DEFAULT '',
-        password varchar(255) NOT NULL DEFAULT '',
-        type varchar(50) NOT NULL DEFAULT '',
-        label varchar(255),
-        url varchar(255),
-        avatar text,
-        github varchar(255),
-        twitter varchar(255),
-        facebook varchar(255),
-        google varchar(255),
-        weibo varchar(255),
-        qq varchar(255),
-        oidc varchar(255),
-        huawei varchar(255),
-        "2fa" varchar(32),
-        createdat timestamp(0) DEFAULT CURRENT_TIMESTAMP,
-        updatedat timestamp(0) DEFAULT CURRENT_TIMESTAMP
-      )`);
-      await addColumnsIfMissing(pool, 'wl_users', USER_COLUMNS);
-
-      // Custom meta table (kept).
-      await pool.query(`CREATE TABLE IF NOT EXISTS wl_meta (
-        id SERIAL PRIMARY KEY,
-        key VARCHAR(100) UNIQUE,
-        value TEXT,
-        "createdAt" TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        "updatedAt" TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-      )`);
-
+      pool = new Pool({ ...config, connectionTimeoutMillis: 15000 });
+      await pool.query('SELECT 1');
+      const id = await pool.query('SELECT current_database() AS db, inet_server_addr() AS addr');
+      console.log(`[${label}] connected db=${id.rows[0].db} addr=${id.rows[0].addr}`);
+      await applySchema(pool, label);
+      const cols = await pool.query(
+        "SELECT column_name FROM information_schema.columns WHERE table_name='wl_comment' ORDER BY ordinal_position"
+      );
+      console.log(`[${label}] wl_comment cols: ${cols.rows.map((r) => r.column_name).join(',')}`);
+      const ucols = await pool.query(
+        "SELECT column_name FROM information_schema.columns WHERE table_name='wl_users' ORDER BY ordinal_position"
+      );
+      console.log(`[${label}] wl_users cols: ${ucols.rows.map((r) => r.column_name).join(',')}`);
       await pool.end();
-      console.log('All Waline tables ensured (official schema)');
       return;
     } catch (e) {
-      console.error(`Table init error (attempt ${attempt}/${MAX_ATTEMPTS}):`, e.message);
+      console.error(`[${label}] attempt ${attempt}/${MAX_ATTEMPTS} error:`, e.message);
       if (pool) {
         try { await pool.end(); } catch (_) {}
       }
@@ -166,6 +153,34 @@ async function ensureAllTables() {
         await new Promise((r) => setTimeout(r, 1500 * attempt));
       }
     }
+  }
+}
+
+async function ensureAllTables() {
+  if (process.env.DATABASE_URL) {
+    await runOnConn({ connectionString: process.env.DATABASE_URL }, 'DATABASE_URL');
+  }
+  if (process.env.POSTGRES_URL) {
+    await runOnConn({ connectionString: process.env.POSTGRES_URL }, 'POSTGRES_URL');
+  }
+  const pgHost = process.env.PG_HOST || process.env.POSTGRES_HOST;
+  const pgUser = process.env.PG_USER || process.env.POSTGRES_USER;
+  if (pgHost && pgUser) {
+    await runOnConn(
+      {
+        host: pgHost,
+        port: parseInt(process.env.PG_PORT || process.env.POSTGRES_PORT || '5432', 10),
+        user: pgUser,
+        password: process.env.PG_PASSWORD || process.env.POSTGRES_PASSWORD,
+        database: process.env.PG_DB || process.env.POSTGRES_DATABASE,
+        // Matches Waline's own adapter (config/adapter.js), which sets
+        // rejectUnauthorized:false for Neon connections — Neon's cert chain
+        // needs it in the Vercel runtime. Connection is still encrypted (TLS),
+        // only cert-chain verification is relaxed, same as upstream Waline.
+        ssl: { rejectUnauthorized: false },
+      },
+      'POSTGRES_FIELDS'
+    );
   }
 }
 ensureAllTables();
