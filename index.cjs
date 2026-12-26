@@ -165,22 +165,35 @@ async function runOnConn(config, label) {
       console.log(
         `[${label}] pg_tables: ${pgTables.rows.map((r) => r.schemaname + '.' + r.tablename).join(' | ') || '(none)'}`
       );
-      // (B) run Waline's exact failing query style (unqualified table name via search_path)
+      // (B) search_path + all schemas + where insertedat/status actually live
+      const sp = await pool.query("SELECT current_setting('search_path') AS sp");
+      console.log(`[${label}] search_path setting: ${sp.rows[0].sp}`);
+      const schemas = await pool.query('SELECT schema_name FROM information_schema.schemata ORDER BY 1');
+      console.log(`[${label}] all schemas: ${schemas.rows.map((r) => r.schema_name).join(', ')}`);
+      const crossCols = await pool.query(
+        "SELECT table_schema, column_name FROM information_schema.columns WHERE table_name='wl_comment' AND column_name IN ('insertedat','status') ORDER BY table_schema, column_name"
+      );
+      console.log(
+        `[${label}] wl_comment has insertedat/status in schemas: ${crossCols.rows.map((r) => r.table_schema + '.' + r.column_name).join(', ') || '(NONE)'}`
+      );
+      // (C) QUALIFIED vs UNQUALIFIED select of insertedat — the crux
       try {
-        const q = await pool.query(
-          "SELECT insertedat, status FROM wl_comment WHERE url = '/' AND status NOT IN ('waiting','spam') LIMIT 1"
-        );
-        console.log(`[${label}] Waline-style SELECT: OK rows=${q.rows.length}`);
+        await pool.query('SELECT insertedat FROM public.wl_comment LIMIT 1');
+        console.log(`[${label}] QUALIFIED public.wl_comment.insertedat: OK`);
       } catch (e) {
-        console.log(`[${label}] Waline-style SELECT FAILED: ${e.message}`);
+        console.log(`[${label}] QUALIFIED public.wl_comment.insertedat FAILED: ${e.message}`);
       }
-      // (C) connection identity
+      try {
+        await pool.query('SELECT insertedat FROM wl_comment LIMIT 1');
+        console.log(`[${label}] UNQUALIFIED wl_comment.insertedat: OK`);
+      } catch (e) {
+        console.log(`[${label}] UNQUALIFIED wl_comment.insertedat FAILED: ${e.message}`);
+      }
+      // (D) connection identity
       const ident = await pool.query(
         'SELECT inet_server_addr() AS addr, inet_server_port() AS port, current_database() AS db, current_user() AS usr'
       );
-      console.log(
-        `[${label}] identity: ${JSON.stringify(ident.rows[0])}`
-      );
+      console.log(`[${label}] identity: ${JSON.stringify(ident.rows[0])}`);
       await pool.end();
       return;
     } catch (e) {
